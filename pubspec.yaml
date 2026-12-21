@@ -1,7 +1,7 @@
 name: qiangqiang
-description: "强强 · 离线训练日历、训练计划与体重记录"
+description: "强强 · 本地训练日历、训练计划与体重记录"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.5
@@ -13,6 +13,9 @@ dependencies:
     sdk: flutter
   sqflite: ^2.4.4+2
   url_launcher: ^6.3.3
+  package_info_plus: ^9.0.0
+  dio: ^5.9.0
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:

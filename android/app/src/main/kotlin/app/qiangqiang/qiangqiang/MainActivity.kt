@@ -22,6 +22,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        Updates(this, worker).register(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "qiangqiang/backup")
             .setMethodCallHandler { call, result ->
                 if (pending != null) {

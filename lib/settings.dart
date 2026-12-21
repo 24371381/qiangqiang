@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'journal.dart';
 import 'model.dart';
 import 'ui.dart';
+import 'update_ui.dart';
 
 Future<void> openSettings(
   BuildContext context,
@@ -204,10 +205,10 @@ class _SettingsState extends State<Settings> {
                   ],
                 ),
               ),
-              gap(16),
-              Center(
-                child: Text('强强  1.0.0', style: type(12, color: muted)),
-              ),
+              if (UpdateScope.of(context) case final controller?) ...[
+                gap(16),
+                UpdatePanel(controller),
+              ],
             ],
           ),
         ),

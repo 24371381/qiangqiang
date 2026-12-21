@@ -10,11 +10,13 @@ import 'model.dart';
 import 'settings.dart';
 import 'training.dart';
 import 'ui.dart';
+import 'update_ui.dart';
+import 'updates.dart';
 import 'weight.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const QiangApp());
+  runApp(UpdateScope(controller: UpdateController(), child: const QiangApp()));
 }
 
 class QiangApp extends StatelessWidget {
@@ -83,6 +85,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int index = 0;
   late DateTime today;
   Timer? timer;
+  Release? pendingUpdate;
   static const tabs = [
     ('日历', Icons.calendar_month_rounded, Icons.calendar_month_outlined),
     ('计划', Icons.fitness_center_rounded, Icons.fitness_center_outlined),
@@ -95,6 +98,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     today = dayOf(widget.now());
     _resetDay();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+  }
+
+  Future<void> _checkUpdate() async {
+    if (!mounted) return;
+    final updates = UpdateScope.of(context);
+    if (updates == null) return;
+    final release = await updates.check();
+    if (!mounted) return;
+    pendingUpdate = release ?? pendingUpdate;
+    final pending = pendingUpdate;
+    if (pending == null ||
+        !updates.shouldPrompt ||
+        updates.available != pending) {
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    pendingUpdate = null;
+    await showUpdate(context, updates, pending);
   }
 
   void _resetDay() {
@@ -109,7 +134,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _resetDay();
+    if (state == AppLifecycleState.resumed) {
+      _resetDay();
+      unawaited(_checkUpdate());
+    }
   }
 
   @override
