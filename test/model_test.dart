@@ -60,7 +60,7 @@ void main() {
     for (final bad in [
       '{}',
       'oops',
-      raw.replaceFirst('"version":1', '"version":9'),
+      raw.replaceFirst('"version":2', '"version":9'),
       raw.replaceFirst('2027-01-02', '2027-02-30'),
       raw.replaceFirst('2027-01-02', '2025-01-02'),
       raw.replaceFirst('2027-01-02', '2027-01-03'),
@@ -81,6 +81,7 @@ void main() {
     });
     final r = Routine('背部', [const Move('划船', 12.5, 8, 3)]);
     await j.saveProfile(const Profile(name: '测试', cycle: 5, height: 172.5));
+    await j.saveExercise('划船');
     await j.savePlan('1', r);
     await j.saveSession(today, Session(routine: r, note: '很好'));
     await j.saveWeight(today, 63);

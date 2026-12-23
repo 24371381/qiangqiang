@@ -3,16 +3,18 @@ import 'package:flutter/material.dart';
 import 'editor.dart';
 import 'journal.dart';
 import 'model.dart';
+import 'presets.dart';
 import 'ui.dart';
 
 class TrainingPage extends StatelessWidget {
   const TrainingPage(this.journal, this.today, {super.key});
   final Journal journal;
   final DateTime today;
-  Future<void> edit(BuildContext context, {String? id, Routine? draft}) async {
+  Future<void> edit(BuildContext context, {String? id}) async {
     final result = await editRoutine(
       context,
-      initial: draft ?? journal.data.plans[id],
+      journal,
+      initial: journal.data.plans[id],
     );
     if (result != null && context.mounted) {
       final key = id ?? DateTime.now().microsecondsSinceEpoch.toString();
@@ -47,11 +49,14 @@ class TrainingPage extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          plans.isEmpty ? '第一份训练计划' : '我的计划 · ${plans.length}',
+                          plans.isEmpty ? '我的训练计划' : '我的计划 · ${plans.length}',
                           style: bold(19, white),
                         ),
                         gap(3),
-                        Text('随时选一份，按当天状态调整。', style: type(13, color: white)),
+                        Text(
+                          plans.isEmpty ? '从动作库挑选动作，组合成计划。' : '随时选一份，按当天状态调整。',
+                          style: type(13, color: white),
+                        ),
                       ],
                     ),
                   ),
@@ -70,6 +75,8 @@ class TrainingPage extends StatelessWidget {
             ],
           ),
         ),
+        gap(12),
+        PresetPanel(journal),
         gap(16),
         for (final item in plans.entries.toList().reversed) ...[
           Panel(
@@ -128,54 +135,6 @@ class TrainingPage extends StatelessWidget {
           ),
           gap(14),
         ],
-        gap(4),
-        const Heading('从示例开始'),
-        gap(10),
-        for (final (icon, sample) in [
-          (
-            Icons.directions_walk_rounded,
-            Routine('下肢自重练习', const [
-              Move('自重深蹲', 0, 8, 2),
-              Move('后撤弓步', 0, 6, 2),
-              Move('提踵', 0, 10, 2),
-            ]),
-          ),
-          (
-            Icons.self_improvement_rounded,
-            Routine('核心与稳定', const [
-              Move('鸟狗式', 0, 6, 2),
-              Move('臀桥', 0, 8, 2),
-              Move('卷腹', 0, 8, 2),
-            ]),
-          ),
-        ]) ...[
-          Panel(
-            onTap: () => edit(context, draft: sample),
-            padding: const EdgeInsets.all(15),
-            child: Row(
-              children: [
-                BadgeIcon(icon),
-                gap(12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(sample.title, style: bold(16)),
-                      gap(4),
-                      Text(
-                        sample.moves.map((e) => e.name).join(' · '),
-                        style: type(12, color: muted),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.add_circle_outline_rounded, color: pine),
-              ],
-            ),
-          ),
-          gap(10),
-        ],
-        Text('示例可以修改。请按自身情况选择动作和训练量。', style: type(13, color: muted)),
       ],
     );
   }
@@ -250,13 +209,14 @@ class _DayEditorState extends State<_DayEditor> {
   }
 
   Future<void> choose() async {
-    final plans = widget.journal.data.plans.values;
+    FocusScope.of(context).unfocus();
+    final plans = widget.journal.data.plans.values.toList().reversed;
     final value = await showPanel<Routine>(
       context,
       Sheet('选择计划', [
         if (plans.isEmpty)
           Text(
-            '还没有计划。可以先在这里填写动作，或去「计划」页建立可复用的模板。',
+            '还没有计划。可在「计划」页新建，或返回后从动作库添加。',
             style: type(15, color: muted, height: 1.6),
           ),
         for (final plan in plans)
@@ -266,18 +226,30 @@ class _DayEditorState extends State<_DayEditor> {
             subtitle: Text('${plan.moves.length} 个动作 · 共 ${plan.sets} 组'),
             onTap: () => Navigator.pop(context, plan),
           ),
-        gap(12),
-        TextButton.icon(
-          onPressed: () async {
-            final draft = await editRoutine(context, actual: true);
-            if (draft != null && mounted) Navigator.pop(context, draft);
-          },
-          icon: const Icon(Icons.add),
-          label: const Text('手动填写动作'),
-        ),
       ]),
     );
-    if (value != null && mounted) setState(() => routine = value);
+    if (value == null || !mounted) return;
+    if (routine != null &&
+        !await confirm(
+          context,
+          '替换本次动作？',
+          '将使用「${value.title}」的动作和训练量，备注会保留。',
+          '替换',
+        )) {
+      return;
+    }
+    if (mounted) setState(() => routine = value);
+  }
+
+  Future<void> addFromLibrary() async {
+    final move = await editMove(context, widget.journal);
+    if (move == null || !mounted) return;
+    setState(
+      () => routine = Routine(routine?.title ?? '自由训练', [
+        ...?routine?.moves,
+        move,
+      ]),
+    );
   }
 
   Future<void> write(Session? value) async {
@@ -306,8 +278,8 @@ class _DayEditorState extends State<_DayEditor> {
       if (routine == null)
         OutlinedButton.icon(
           onPressed: choose,
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('选择计划或填写动作'),
+          icon: const Icon(Icons.assignment_outlined),
+          label: const Text('从计划选择'),
         )
       else
         Panel(
@@ -319,7 +291,17 @@ class _DayEditorState extends State<_DayEditor> {
                 routine!.title,
                 action: IconButton(
                   tooltip: '移除动作清单',
-                  onPressed: () => setState(() => routine = null),
+                  onPressed: () async {
+                    if (await confirm(
+                          context,
+                          '移除本次动作？',
+                          '将清空这一天的动作，保留备注和打卡。',
+                          '移除',
+                        ) &&
+                        mounted) {
+                      setState(() => routine = null);
+                    }
+                  },
                   icon: const Icon(Icons.close_rounded, size: 19),
                 ),
               ),
@@ -331,6 +313,7 @@ class _DayEditorState extends State<_DayEditor> {
                     onPressed: () async {
                       final value = await editRoutine(
                         context,
+                        widget.journal,
                         initial: routine,
                         actual: true,
                       );
@@ -346,6 +329,12 @@ class _DayEditorState extends State<_DayEditor> {
               ),
             ],
           ),
+        ),
+      if ((routine?.moves.length ?? 0) < 100)
+        OutlinedButton.icon(
+          onPressed: addFromLibrary,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('从动作库添加'),
         ),
       gap(14),
       TextField(

@@ -125,19 +125,47 @@ class Session {
   );
 }
 
+String exerciseKey(String name) => name.trim().toLowerCase();
+
+// Legacy plans stored their own names. Keep every move and its original
+// spelling in the plan, while creating a single selectable name per exercise.
+List<String> planExercises(Iterable<Routine> plans) {
+  final names = <String, String>{};
+  for (final plan in plans) {
+    for (final move in plan.moves) {
+      names.putIfAbsent(exerciseKey(move.name), () => move.name.trim());
+    }
+  }
+  return names.values.toList();
+}
+
 class LogData {
   LogData({
     this.profile = const Profile(),
     Map<String, Session> days = const {},
     Map<String, Routine> plans = const {},
     Map<String, double> weights = const {},
+    Iterable<String> exercises = const [],
+    Iterable<double> presets = const [],
   }) : days = Map.unmodifiable(days),
        plans = Map.unmodifiable(plans),
+       exercises = List.unmodifiable(exercises.toList()..sort()),
+       presets = List.unmodifiable(
+         presets.toList()..sort((a, b) => b.compareTo(a)),
+       ),
        weights = Map.unmodifiable(weights);
   final Profile profile;
   final Map<String, Session> days;
   final Map<String, Routine> plans;
   final Map<String, double> weights;
+  final List<String> exercises;
+  final List<double> presets;
+
+  bool hasExercise(String name) =>
+      exercises.any((e) => exerciseKey(e) == exerciseKey(name));
+  Iterable<Routine> plansUsing(String name) => plans.values.where(
+    (plan) => plan.moves.any((m) => exerciseKey(m.name) == exerciseKey(name)),
+  );
   List<String> get weighDates =>
       weights.keys.toList()..sort((a, b) => b.compareTo(a));
   int count(DateTime month, {bool year = false}) {
@@ -159,7 +187,9 @@ class LogData {
 
   String export() => jsonEncode({
     'app': 'qiangqiang',
-    'version': 1,
+    'version': 2,
+    'exercises': exercises,
+    'presets': presets,
     'profile': profile,
     'days': days,
     'plans': plans,
@@ -168,13 +198,16 @@ class LogData {
   factory LogData.restore(String raw, DateTime today) {
     try {
       final Json root = jsonDecode(raw);
-      check(root['version'] == 1 && root['app'] == 'qiangqiang');
-      return LogData.read(root, until: today);
+      check(
+        root['app'] == 'qiangqiang' &&
+            (root['version'] == 1 || root['version'] == 2),
+      );
+      return LogData.read(root, until: today, legacy: root['version'] == 1);
     } catch (_) {
       throw const FormatException('备份格式、日期或版本不正确');
     }
   }
-  factory LogData.read(Json root, {DateTime? until}) {
+  factory LogData.read(Json root, {DateTime? until, bool legacy = false}) {
     String dateKey(String key) {
       final d = DateTime.parse(key);
       check(
@@ -185,6 +218,25 @@ class LogData {
       return key;
     }
 
+    final plans = (root['plans'] as Json).map(
+      (k, v) => MapEntry(_label(k, 64), Routine.read(v)),
+    );
+    final names = legacy
+        ? planExercises(plans.values)
+        : (root['exercises'] as List)
+              .map((n) => _label(n, 128).trim())
+              .toList();
+    final keys = names.map(exerciseKey).toSet();
+    check(keys.length == names.length);
+    check(
+      plans.values.every(
+        (r) => r.moves.every((m) => keys.contains(exerciseKey(m.name))),
+      ),
+    );
+    final presets = legacy
+        ? <double>[]
+        : (root['presets'] as List).map((n) => _number(n, max: 2000)).toList();
+    check(presets.toSet().length == presets.length);
     return LogData(
       profile: Profile.read(root['profile']),
       days: (root['days'] as Json).map(
@@ -193,9 +245,9 @@ class LogData {
       weights: (root['weights'] as Json).map(
         (k, v) => MapEntry(dateKey(k), _number(v)),
       ),
-      plans: (root['plans'] as Json).map(
-        (k, v) => MapEntry(_label(k, 64), Routine.read(v)),
-      ),
+      plans: plans,
+      exercises: names,
+      presets: presets,
     );
   }
 }

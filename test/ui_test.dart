@@ -110,22 +110,26 @@ void main() {
     await tap(t, '新建计划');
     await t.enterText(find.byType(TextField).first, '我的训练');
     await tap(t, '添加动作');
-    await tap(t, '坐姿划船');
-    await t.enterText(find.byType(TextField).at(2), '12.5');
+    expect(find.text('还没有动作'), findsOneWidget);
+    await tap(t, '新建动作');
+    await t.enterText(find.byType(TextField).last, '坐姿划船');
+    await tap(t, '保存到动作库');
+    expect(j.data.exercises, ['坐姿划船']);
+    await t.enterText(find.byKey(const ValueKey('move-重量 kg')), '12.5');
     await tap(t, '确认动作');
     await tap(t, '保存计划');
     expect(j.data.plans.values.single.moves.single.kg, 12.5);
     await tap(t, '记录到今天');
     await tap(t, '调整完成量');
     await tap(t, '坐姿划船');
-    await t.enterText(find.byType(TextField).at(2), '15');
+    await t.enterText(find.byKey(const ValueKey('move-重量 kg')), '15');
     await tap(t, '确认动作');
     await tap(t, '完成调整');
     await tap(t, '确认打卡');
     expect(j.data.days.values.single.routine!.moves.single.kg, 15);
     expect(j.data.plans.values.single.moves.single.kg, 12.5);
   });
-  testWidgets('小屏检查与体重编辑，删除和指南展开', (t) async {
+  testWidgets('小屏检查、体重编辑删除和空库导航', (t) async {
     final j = await setup(t, width: 320, height: 660);
     await tap(t, '身体');
     await tap(t, '记录体重');
@@ -139,13 +143,114 @@ void main() {
     await tap(t, '删除记录');
     await tap(t, '删除');
     expect(j.data.weights, isEmpty);
-    await tap(t, '指南');
-    await tap(t, '坐姿划船');
-    expect(find.textContaining('调整座位'), findsOneWidget);
-    await tap(t, '饮食');
-    await tap(t, '恢复');
+    expect(find.text('指南'), findsNothing);
+    await tap(t, '动作');
+    expect(find.text('还没有动作'), findsOneWidget);
     await tap(t, '计划');
+    expect(find.text('从示例开始'), findsNothing);
+    expect(find.text('常用重量'), findsOneWidget);
     await tap(t, '日历');
+  });
+  testWidgets('动作库新增、拼音检索与常用重量管理，直接补记并填写完成量', (t) async {
+    final j = await setup(t, width: 320, height: 660);
+    await tap(t, '动作');
+    for (final name in ['坐姿划船', '侧平举']) {
+      await tap(t, '新建动作');
+      await t.enterText(find.byType(TextField).last, name);
+      await tap(t, '保存到动作库');
+    }
+    expect(
+      t.getTopLeft(find.text('侧平举')).dy,
+      lessThan(t.getTopLeft(find.text('坐姿划船')).dy),
+    );
+    await t.enterText(find.byType(TextField).first, 'zzhc');
+    await t.pumpAndSettle();
+    expect(find.text('侧平举'), findsNothing);
+    expect(find.text('坐姿划船'), findsOneWidget);
+    await tap(t, '计划');
+    await tap(t, '常用重量');
+    for (final weight in ['5', '20', '12.5']) {
+      await t.enterText(find.byType(TextField).last, weight);
+      await tap(t, '添加重量');
+    }
+    await tap(t, '5 kg');
+    await t.enterText(find.byType(TextField).last, '7.5');
+    await tap(t, '保存重量');
+    await tap(t, '完成');
+    expect(j.data.presets, [20, 12.5, 7.5]);
+    await tap(t, '日历');
+    await tap(t, '18');
+    await tap(t, '从动作库添加');
+    await tap(t, '侧平举');
+    await tap(t, '12.5 kg');
+    await t.enterText(find.byKey(const ValueKey('move-每组次数')), '8');
+    await t.enterText(find.byKey(const ValueKey('move-组数')), '4');
+    await tap(t, '确认动作');
+    await tap(t, '补记训练');
+    final actual = j.data.days['2026-12-18']!.routine!.moves.single;
+    expect(
+      [actual.name, actual.kg, actual.reps, actual.sets],
+      ['侧平举', 12.5, 8, 4],
+    );
+    expect(j.data.plans, isEmpty);
+  });
+  testWidgets('套用计划后加练和切换动作，保存时不改计划', (t) async {
+    final j = await setup(
+      t,
+      mock: LogData(
+        exercises: ['坐姿划船', '侧平举'],
+        plans: {
+          'p': Routine('方案甲', [const Move('坐姿划船', 15, 10, 3)]),
+        },
+      ),
+    );
+    await tap(t, '18');
+    await tap(t, '从计划选择');
+    await tap(t, '方案甲');
+    await tap(t, '从动作库添加');
+    await tap(t, '坐姿划船');
+    await tap(t, '换动作');
+    await tap(t, '侧平举');
+    await tap(t, '管理');
+    await t.enterText(find.byType(TextField).last, '6.25');
+    await tap(t, '添加重量');
+    await tap(t, '完成');
+    await tap(t, '6.25 kg');
+    await tap(t, '确认动作');
+    await tap(t, '补记训练');
+    final moves = j.data.days.values.single.routine!.moves;
+    expect(moves.map((m) => m.name), ['坐姿划船', '侧平举']);
+    expect(moves.last.kg, 6.25);
+    expect(j.data.plans['p']!.moves.single.kg, 15);
+  });
+  testWidgets('新建计划选择库内动作和常用重量，重命名后阻止误删', (t) async {
+    final j = await setup(
+      t,
+      mock: LogData(exercises: ['卧推', '划船'], presets: [12.5, 25]),
+    );
+    await tap(t, '计划');
+    await tap(t, '新建计划');
+    await t.enterText(find.byType(TextField).first, '计划甲');
+    await tap(t, '添加动作');
+    await tap(t, '卧推');
+    await tap(t, '25 kg');
+    await tap(t, '确认动作');
+    await tap(t, '保存计划');
+    expect(j.data.plans.values.single.moves.single.kg, 25);
+    await tap(t, '动作');
+    await tap(t, '卧推');
+    await t.enterText(find.byType(TextField).last, '划船');
+    await tap(t, '保存名称');
+    expect(find.text('动作库里已有这个名称'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, '哑铃卧推');
+    await tap(t, '保存名称');
+    expect(j.data.plans.values.single.moves.single.name, '哑铃卧推');
+    await t.tap(find.byTooltip('管理哑铃卧推'));
+    await t.pumpAndSettle();
+    await tap(t, '删除动作');
+    expect(find.text('动作正在使用'), findsOneWidget);
+    await tap(t, '知道了');
+    expect(j.data.exercises.length, 2);
   });
   if (preview) {
     testWidgets('生成独立示意记录的预览图', (t) async {
@@ -159,6 +264,22 @@ void main() {
             keyOf(DateTime(2026, 12, i)): const Session(),
         },
         plans: {'x': sample},
+        exercises: [
+          '坐姿划船',
+          '卷腹',
+          '哑铃弯举',
+          '哑铃卧推',
+          '杠铃卧推',
+          '侧平举',
+          '上斜卧推',
+          '深蹲',
+          'TRX 划船',
+          '臀桥',
+          '腿举',
+          '引体向上',
+          '坐姿推胸',
+        ],
+        presets: [5, 10, 12.5, 15, 20, 25, 30],
         weights: {
           for (final (i, w) in [
             61.2,
@@ -177,13 +298,21 @@ void main() {
       await snap(t, 'calendar');
       for (final (label, name) in [
         ('计划', 'plans'),
+        ('动作', 'library'),
         ('身体', 'body'),
-        ('指南', 'guide'),
       ]) {
         await tap(t, label);
-        if (label == '指南') await tap(t, '坐姿划船');
         await snap(t, name);
       }
+      await tap(t, '日历');
+      await tap(t, '18');
+      await snap(t, 'day');
+      await tap(t, '从动作库添加');
+      await t.enterText(find.byType(TextField).last, 'ylwt');
+      await t.pumpAndSettle();
+      await tap(t, '哑铃卧推');
+      await tap(t, '12.5 kg');
+      await snap(t, 'move');
     });
   }
 }

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'calendar.dart';
-import 'guide.dart';
+import 'library.dart';
 import 'journal.dart';
 import 'model.dart';
 import 'settings.dart';
@@ -89,8 +89,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   static const tabs = [
     ('日历', Icons.calendar_month_rounded, Icons.calendar_month_outlined),
     ('计划', Icons.fitness_center_rounded, Icons.fitness_center_outlined),
+    ('动作', Icons.grid_view_rounded, Icons.grid_view_outlined),
     ('身体', Icons.monitor_weight_rounded, Icons.monitor_weight_outlined),
-    ('指南', Icons.menu_book_rounded, Icons.menu_book_outlined),
   ];
   @override
   void initState() {
@@ -180,7 +180,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             Text('强强', style: bold(25)),
                           ] else
                             Text(
-                              ['', '训练计划', '身体记录', '训练指南'][index],
+                              ['', '训练计划', '动作库', '身体记录'][index],
                               style: bold(25),
                             ),
                           gap(10),
@@ -216,8 +216,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         children: [
                           CalendarPage(journal, today),
                           TrainingPage(journal, today),
+                          LibraryPage(journal),
                           WeightPage(journal, today),
-                          const GuidePage(),
                         ],
                       ),
                     ),
@@ -241,7 +241,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         selected: index == i,
                         button: true,
                         child: InkWell(
-                          onTap: () => setState(() => index = i),
+                          onTap: () {
+                            FocusScope.of(context).unfocus();
+                            setState(() => index = i);
+                          },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Column(

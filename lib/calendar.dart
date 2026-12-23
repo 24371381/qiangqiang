@@ -235,7 +235,7 @@ class _CalendarPageState extends State<CalendarPage> {
                           ? '${entry!.routine!.moves.length} 个动作 · ${entry.routine!.sets} 组'
                           : (entry?.note.isNotEmpty == true
                                 ? entry!.note
-                                : '添加训练计划或写点感受'),
+                                : '选择计划、添加动作或写点感受'),
                       style: type(13, color: muted),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

@@ -1,22 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'journal.dart';
+import 'library.dart';
 import 'model.dart';
+import 'presets.dart';
 import 'ui.dart';
 
 Future<Routine?> editRoutine(
-  BuildContext context, {
+  BuildContext context,
+  Journal journal, {
   Routine? initial,
   bool actual = false,
 }) => Navigator.push<Routine>(
   context,
   MaterialPageRoute(
-    builder: (_) => RoutineEditor(initial: initial, actual: actual),
+    builder: (_) => RoutineEditor(journal, initial: initial, actual: actual),
   ),
 );
 
 class RoutineEditor extends StatefulWidget {
-  const RoutineEditor({super.key, this.initial, this.actual = false});
+  const RoutineEditor(
+    this.journal, {
+    super.key,
+    this.initial,
+    this.actual = false,
+  });
+  final Journal journal;
   final Routine? initial;
   final bool actual;
   @override
@@ -37,9 +47,10 @@ class _RoutineEditorState extends State<RoutineEditor> {
 
   Future<void> change([int? index]) async {
     FocusScope.of(context).unfocus();
-    final result = await showPanel<Move>(
+    final result = await editMove(
       context,
-      MoveEditor(index == null ? null : moves[index]),
+      widget.journal,
+      index == null ? null : moves[index],
     );
     if (result != null && mounted) {
       setState(() {
@@ -204,15 +215,28 @@ class _RoutineEditorState extends State<RoutineEditor> {
   );
 }
 
+Future<Move?> editMove(
+  BuildContext context,
+  Journal journal, [
+  Move? move,
+]) async {
+  FocusScope.of(context).unfocus();
+  final name = move?.name ?? await selectExercise(context, journal);
+  if (name == null || !context.mounted) return null;
+  return showPanel<Move>(context, MoveEditor(journal, name, move));
+}
+
 class MoveEditor extends StatefulWidget {
-  const MoveEditor(this.move, {super.key});
+  const MoveEditor(this.journal, this.name, this.move, {super.key});
+  final Journal journal;
+  final String name;
   final Move? move;
   @override
   State<MoveEditor> createState() => _MoveEditorState();
 }
 
 class _MoveEditorState extends State<MoveEditor> {
-  late final name = TextEditingController(text: widget.move?.name);
+  late String name = widget.name;
   late final load = TextEditingController(
     text: widget.move == null ? '' : decimal(widget.move!.kg),
   );
@@ -225,32 +249,28 @@ class _MoveEditorState extends State<MoveEditor> {
   String? error;
   @override
   void dispose() {
-    for (final c in [name, load, reps, sets]) {
-      c.dispose();
-    }
+    load.dispose();
+    reps.dispose();
+    sets.dispose();
     super.dispose();
   }
 
   void save() {
     final kg = measure(
-      load.text.isEmpty ? '0' : load.text,
+      load.text.trim().isEmpty ? '0' : load.text,
       max: 2000,
       allowZero: true,
     );
     final r = int.tryParse(reps.text) ?? 0, s = int.tryParse(sets.text) ?? 0;
-    if (name.text.trim().isEmpty) {
-      setState(() => error = '请填写动作名称');
-      return;
-    }
     if (kg == null) {
       setState(() => error = '请输入 0 至 2000 kg，最多两位小数');
       return;
     }
-    if (r < 1 || s < 1) {
-      setState(() => error = '次数和组数至少为 1');
+    if (r < 1 || r > 999 || s < 1 || s > 99) {
+      setState(() => error = '每组次数为 1 至 999，组数为 1 至 99');
       return;
     }
-    Navigator.pop(context, Move(name.text.trim(), kg, r, s));
+    Navigator.pop(context, Move(name, kg, r, s));
   }
 
   Widget numeric(
@@ -260,6 +280,7 @@ class _MoveEditorState extends State<MoveEditor> {
     bool weight = false,
   }) => Expanded(
     child: TextField(
+      key: ValueKey('move-$label'),
       controller: c,
       maxLength: length,
       keyboardType: TextInputType.numberWithOptions(decimal: weight),
@@ -268,40 +289,50 @@ class _MoveEditorState extends State<MoveEditor> {
         baseOffset: 0,
         extentOffset: c.text.length,
       ),
+      onChanged: (_) => setState(() => error = null),
       decoration: InputDecoration(
         labelText: label,
         counterText: '',
         hintText: weight ? '0' : null,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 16,
+        ),
       ),
     ),
   );
+
+  Future<void> choose() async {
+    FocusScope.of(context).unfocus();
+    final selected = await selectExercise(context, widget.journal);
+    if (selected != null && mounted) setState(() => name = selected);
+  }
+
   @override
-  Widget build(BuildContext context) =>
-      Sheet(widget.move == null ? '添加动作' : '修改动作', [
-        TextField(
-          controller: name,
-          maxLength: 30,
-          decoration: const InputDecoration(
-            labelText: '动作名称',
-            counterText: '',
-            hintText: '输入动作或从下方选择',
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.journal,
+    builder: (context, _) {
+      final current = measure(
+        load.text.isEmpty ? '0' : load.text,
+        max: 2000,
+        allowZero: true,
+      );
+      final presets = widget.journal.data.presets;
+      return Sheet(widget.move == null ? '添加动作' : '修改动作', [
+        Panel(
+          color: mint,
+          onTap: choose,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              const Icon(Icons.fitness_center_rounded, color: pine, size: 22),
+              gap(10),
+              Expanded(child: Text(name, style: bold(17, pine))),
+              gap(8),
+              Text('换动作', style: bold(13, pine)),
+              const Icon(Icons.chevron_right_rounded, color: pine, size: 18),
+            ],
           ),
-        ),
-        gap(10),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final label in ['坐姿划船', '腿举', '卷腹', '卧推', '侧平举', '深蹲', '弯举'])
-              ActionChip(
-                label: Text(label),
-                backgroundColor: mint,
-                side: BorderSide.none,
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onPressed: () => name.text = label,
-              ),
-          ],
         ),
         gap(20),
         Row(
@@ -314,11 +345,54 @@ class _MoveEditorState extends State<MoveEditor> {
           ],
         ),
         gap(8),
+        Row(
+          children: [
+            Expanded(child: Text('常用重量', style: bold(15))),
+            TextButton.icon(
+              onPressed: () => managePresets(context, widget.journal),
+              icon: const Icon(Icons.tune_rounded, size: 17),
+              label: const Text('管理'),
+            ),
+          ],
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 155),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final kg in [...presets, 0.0])
+                  ChoiceChip(
+                    label: Text(
+                      kg == 0 ? '自重' : '${decimal(kg)} kg',
+                      style: bold(14, current == kg ? white : pine),
+                    ),
+                    showCheckmark: false,
+                    backgroundColor: mint,
+                    selectedColor: pine,
+                    side: BorderSide.none,
+                    selected: current == kg,
+                    onSelected: (_) {
+                      FocusScope.of(context).unfocus();
+                      setState(() {
+                        load.text = decimal(kg);
+                        error = null;
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+        gap(10),
         Text(
-          error ?? '自重动作的重量留空或填 0 即可。',
+          error ?? '重量可手动输入，留空或填 0 表示自重。',
           style: type(13, color: error == null ? muted : danger),
         ),
-        gap(20),
+        gap(18),
         FilledButton(onPressed: save, child: const Text('确认动作')),
       ]);
+    },
+  );
 }

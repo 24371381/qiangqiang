@@ -75,7 +75,7 @@ class _SettingsState extends State<Settings> {
         if (await confirm(
               context,
               '恢复备份？',
-              '包含 ${data.days.length} 天训练、${data.plans.length} 份计划和 ${data.weights.length} 条体重记录。将覆盖本机全部记录和个人设置，此操作无法撤销。',
+              '包含 ${data.days.length} 天训练、${data.plans.length} 份计划、${data.exercises.length} 个动作、${data.presets.length} 个常用重量和 ${data.weights.length} 条体重记录。将覆盖本机全部记录和个人设置，此操作无法撤销。',
               '确认覆盖',
             ) &&
             mounted) {
