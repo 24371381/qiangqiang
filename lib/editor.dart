@@ -238,7 +238,7 @@ class MoveEditor extends StatefulWidget {
 class _MoveEditorState extends State<MoveEditor> {
   late String name = widget.name;
   late final load = TextEditingController(
-    text: widget.move == null ? '' : decimal(widget.move!.kg),
+    text: (widget.move?.kg ?? 0) == 0 ? '' : decimal(widget.move!.kg),
   );
   late final reps = TextEditingController(
     text: widget.move?.reps.toString() ?? '10',
@@ -273,18 +273,13 @@ class _MoveEditorState extends State<MoveEditor> {
     Navigator.pop(context, Move(name, kg, r, s));
   }
 
-  Widget numeric(
-    TextEditingController c,
-    String label,
-    int length, {
-    bool weight = false,
-  }) => Expanded(
+  Widget numeric(TextEditingController c, String label, int length) => Expanded(
     child: TextField(
       key: ValueKey('move-$label'),
       controller: c,
       maxLength: length,
-      keyboardType: TextInputType.numberWithOptions(decimal: weight),
-      inputFormatters: weight ? null : [FilteringTextInputFormatter.digitsOnly],
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
       onTap: () => c.selection = TextSelection(
         baseOffset: 0,
         extentOffset: c.text.length,
@@ -293,7 +288,6 @@ class _MoveEditorState extends State<MoveEditor> {
       decoration: InputDecoration(
         labelText: label,
         counterText: '',
-        hintText: weight ? '0' : null,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 10,
           vertical: 16,
@@ -309,16 +303,8 @@ class _MoveEditorState extends State<MoveEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.journal,
-    builder: (context, _) {
-      final current = measure(
-        load.text.isEmpty ? '0' : load.text,
-        max: 2000,
-        allowZero: true,
-      );
-      final presets = widget.journal.data.presets;
-      return Sheet(widget.move == null ? '添加动作' : '修改动作', [
+  Widget build(BuildContext context) =>
+      Sheet(widget.move == null ? '添加动作' : '修改动作', [
         Panel(
           color: mint,
           onTap: choose,
@@ -337,62 +323,27 @@ class _MoveEditorState extends State<MoveEditor> {
         gap(20),
         Row(
           children: [
-            numeric(load, '重量 kg', 7, weight: true),
+            Expanded(
+              child: LoadField(
+                journal: widget.journal,
+                controller: load,
+                onChanged: () {
+                  if (error != null) setState(() => error = null);
+                },
+              ),
+            ),
             gap(8),
             numeric(reps, '每组次数', 3),
             gap(8),
             numeric(sets, '组数', 2),
           ],
         ),
-        gap(8),
-        Row(
-          children: [
-            Expanded(child: Text('常用重量', style: bold(15))),
-            TextButton.icon(
-              onPressed: () => managePresets(context, widget.journal),
-              icon: const Icon(Icons.tune_rounded, size: 17),
-              label: const Text('管理'),
-            ),
-          ],
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 155),
-          child: SingleChildScrollView(
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final kg in [...presets, 0.0])
-                  ChoiceChip(
-                    label: Text(
-                      kg == 0 ? '自重' : '${decimal(kg)} kg',
-                      style: bold(14, current == kg ? white : pine),
-                    ),
-                    showCheckmark: false,
-                    backgroundColor: mint,
-                    selectedColor: pine,
-                    side: BorderSide.none,
-                    selected: current == kg,
-                    onSelected: (_) {
-                      FocusScope.of(context).unfocus();
-                      setState(() {
-                        load.text = decimal(kg);
-                        error = null;
-                      });
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
-        gap(10),
+        gap(14),
         Text(
-          error ?? '重量可手动输入，留空或填 0 表示自重。',
+          error ?? '点重量框选择或输入，留空或填 0 表示自重。',
           style: type(13, color: error == null ? muted : danger),
         ),
         gap(18),
         FilledButton(onPressed: save, child: const Text('确认动作')),
       ]);
-    },
-  );
 }

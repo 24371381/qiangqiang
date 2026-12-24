@@ -136,7 +136,7 @@ void main() {
     expect(j.data.hasExercise('杠铃卧推'), isFalse);
     expect(j.data.days.length, 1);
   });
-  test('常用重量数值降序、编辑删除、独立于体重、v2 备份恢复', () async {
+  test('常用重量数值升序、编辑删除、独立于体重、v2 备份恢复', () async {
     var j = await open();
     await j.replace(LogData.restore(jsonEncode(legacy), date));
     for (final n in [5.0, 2.5, 20.0, 12.25]) {
@@ -149,8 +149,10 @@ void main() {
       j.savePreset(20, previous: 10),
       throwsA(isA<DatabaseException>()),
     );
-    expect(j.data.presets, [20, 12.25, 10]);
+    expect(j.data.presets, [10, 12.25, 20]);
     final backup = j.data.export();
+    final old = jsonDecode(backup)..['presets'] = [20, 12.25, 10];
+    expect(LogData.restore(jsonEncode(old), date).presets, [10, 12.25, 20]);
     await j.close();
     j = await open();
     expect(j.data.export(), backup);

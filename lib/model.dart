@@ -150,9 +150,7 @@ class LogData {
   }) : days = Map.unmodifiable(days),
        plans = Map.unmodifiable(plans),
        exercises = List.unmodifiable(exercises.toList()..sort()),
-       presets = List.unmodifiable(
-         presets.toList()..sort((a, b) => b.compareTo(a)),
-       ),
+       presets = List.unmodifiable(presets.toList()..sort()),
        weights = Map.unmodifiable(weights);
   final Profile profile;
   final Map<String, Session> days;

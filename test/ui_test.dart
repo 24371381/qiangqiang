@@ -13,6 +13,16 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 final today = DateTime(2026, 12, 19);
 const preview = bool.fromEnvironment('PREVIEW');
 const boundary = ValueKey('preview');
+final loadField = find.byKey(const ValueKey('move-重量 kg'));
+final loadOptions = find.byKey(const ValueKey('load-options'));
+const sampleLoads = [54.7, 47.7, 40.9, 34.1, 27.3, 20.5, 13.6, 6.8];
+
+Future<void> openLoads(WidgetTester t) async {
+  expect(loadOptions, findsNothing);
+  await t.tap(loadField);
+  await t.pumpAndSettle();
+  expect(loadOptions, findsOneWidget);
+}
 
 Future<void> loadFont(String name, String file) async {
   final loader = FontLoader(name);
@@ -177,12 +187,14 @@ void main() {
     await t.enterText(find.byType(TextField).last, '7.5');
     await tap(t, '保存重量');
     await tap(t, '完成');
-    expect(j.data.presets, [20, 12.5, 7.5]);
+    expect(j.data.presets, [7.5, 12.5, 20]);
     await tap(t, '日历');
     await tap(t, '18');
     await tap(t, '从动作库添加');
     await tap(t, '侧平举');
+    await openLoads(t);
     await tap(t, '12.5 kg');
+    expect(loadOptions, findsNothing);
     await t.enterText(find.byKey(const ValueKey('move-每组次数')), '8');
     await t.enterText(find.byKey(const ValueKey('move-组数')), '4');
     await tap(t, '确认动作');
@@ -211,6 +223,7 @@ void main() {
     await tap(t, '坐姿划船');
     await tap(t, '换动作');
     await tap(t, '侧平举');
+    await openLoads(t);
     await tap(t, '管理');
     await t.enterText(find.byType(TextField).last, '6.25');
     await tap(t, '添加重量');
@@ -233,6 +246,7 @@ void main() {
     await t.enterText(find.byType(TextField).first, '计划甲');
     await tap(t, '添加动作');
     await tap(t, '卧推');
+    await openLoads(t);
     await tap(t, '25 kg');
     await tap(t, '确认动作');
     await tap(t, '保存计划');
@@ -251,6 +265,79 @@ void main() {
     expect(find.text('动作正在使用'), findsOneWidget);
     await tap(t, '知道了');
     expect(j.data.exercises.length, 2);
+  });
+  testWidgets('从降序旧数据打开管理页，修改动作时按升序滚动到末尾的自重', (t) async {
+    final j = await setup(
+      t,
+      width: 320,
+      height: 660,
+      mock: LogData(
+        exercises: ['窄距划船'],
+        presets: sampleLoads,
+        plans: {
+          'p': Routine('计划甲', [const Move('窄距划船', 47.7, 12, 4)]),
+        },
+      ),
+    );
+    await tap(t, '计划');
+    await tap(t, '常用重量');
+    expect(
+      t
+          .widgetList<InputChip>(find.byType(InputChip))
+          .map((chip) => (chip.label as Text).data),
+      sampleLoads.reversed.map((kg) => '$kg kg'),
+    );
+    await tap(t, '完成');
+    await t.tap(find.byTooltip('编辑计划'));
+    await t.pumpAndSettle();
+    await tap(t, '窄距划船');
+    expect(find.text('常用重量'), findsNothing);
+    expect(find.text('6.8 kg'), findsNothing);
+    await openLoads(t);
+    t.view.viewInsets = const FakeViewPadding(bottom: 294);
+    await t.pumpAndSettle();
+    expect(t.getRect(loadOptions).bottom, lessThan(t.getRect(loadField).top));
+    expect(
+      t.getTopLeft(find.text('6.8 kg')).dy,
+      lessThan(t.getTopLeft(find.text('13.6 kg')).dy),
+    );
+    await t.drag(loadOptions, const Offset(0, -520));
+    await t.pumpAndSettle();
+    final self = find.descendant(of: loadOptions, matching: find.text('自重'));
+    expect(self.hitTestable(), findsOneWidget);
+    expect(
+      t.getTopLeft(self).dy,
+      greaterThan(t.getTopLeft(find.text('54.7 kg')).dy),
+    );
+    await t.tap(self);
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(loadOptions, findsNothing);
+    await tap(t, '确认动作');
+    await tap(t, '保存计划');
+    final m = j.data.plans['p']!.moves.single;
+    expect([m.kg, m.reps, m.sets], [0, 12, 4]);
+  });
+  testWidgets('重量选项随焦点收起，手动输入不受列表限制', (t) async {
+    final j = await setup(
+      t,
+      mock: LogData(exercises: ['划船'], presets: [15, 5]),
+    );
+    await tap(t, '18');
+    await tap(t, '从动作库添加');
+    await tap(t, '划船');
+    await openLoads(t);
+    await t.tap(find.byKey(const ValueKey('move-组数')));
+    await t.pumpAndSettle();
+    expect(loadOptions, findsNothing);
+    await openLoads(t);
+    await t.enterText(loadField, '17.25');
+    await t.pumpAndSettle();
+    expect(loadOptions, findsNothing);
+    await tap(t, '确认动作');
+    await tap(t, '补记训练');
+    expect(j.data.days.values.single.routine!.moves.single.kg, 17.25);
+    expect(j.data.presets, [5, 15]);
   });
   if (preview) {
     testWidgets('生成独立示意记录的预览图', (t) async {
@@ -279,7 +366,7 @@ void main() {
           '引体向上',
           '坐姿推胸',
         ],
-        presets: [5, 10, 12.5, 15, 20, 25, 30],
+        presets: sampleLoads,
         weights: {
           for (final (i, w) in [
             61.2,
@@ -303,6 +390,11 @@ void main() {
       ]) {
         await tap(t, label);
         await snap(t, name);
+        if (label == '计划') {
+          await tap(t, '常用重量');
+          await snap(t, 'presets');
+          await tap(t, '完成');
+        }
       }
       await tap(t, '日历');
       await tap(t, '18');
@@ -311,8 +403,14 @@ void main() {
       await t.enterText(find.byType(TextField).last, 'ylwt');
       await t.pumpAndSettle();
       await tap(t, '哑铃卧推');
-      await tap(t, '12.5 kg');
+      await openLoads(t);
+      await tap(t, '13.6 kg');
       await snap(t, 'move');
+      await openLoads(t);
+      await snap(t, 'load-options');
+      await t.drag(loadOptions, const Offset(0, -400));
+      await t.pumpAndSettle();
+      await snap(t, 'load-last');
     });
   }
 }
