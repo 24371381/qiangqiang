@@ -37,6 +37,7 @@ Future<Journal> setup(
   double width = 390,
   double height = 844,
   LogData? mock,
+  DateTime Function()? now,
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = Size(width, height);
@@ -50,7 +51,7 @@ Future<Journal> setup(
   await t.pumpWidget(
     RepaintBoundary(
       key: boundary,
-      child: QiangApp(journal: j, now: () => today),
+      child: QiangApp(journal: j, now: now ?? () => today),
     ),
   );
   await t.pumpAndSettle();
@@ -89,6 +90,59 @@ void main() {
       );
     });
   }
+  testWidgets('零点后体重默认归前一天，保留旧数据，训练仍按自然日打卡', (t) async {
+    var clock = DateTime(2026, 12, 27, 0, 1);
+    final j = await setup(
+      t,
+      now: () => clock,
+      mock: LogData(weights: {'2026-12-25': 61.5, '2026-12-27': 62}),
+    );
+    await tap(t, '训练打卡');
+    expect(j.data.days.keys, ['2026-12-27']);
+    await tap(t, '身体');
+    await tap(t, '记录体重');
+    expect(find.text('2026年12月26日'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '61.8');
+    await tap(t, '保存体重');
+    expect(j.data.weights, {
+      '2026-12-25': 61.5,
+      '2026-12-26': 61.8,
+      '2026-12-27': 62,
+    });
+    await tap(t, '记录体重');
+    expect(find.text('61.8'), findsOneWidget);
+    await t.tap(find.byTooltip('关闭').last);
+    await t.pumpAndSettle();
+    clock = DateTime(2026, 12, 27, 4);
+    await t.pump(const Duration(hours: 4));
+    await tap(t, '记录体重');
+    expect(find.text('62'), findsOneWidget);
+    expect(find.text('2026年12月27日'), findsWidgets);
+    await t.tap(find.byTooltip('关闭').last);
+    await t.pumpAndSettle();
+    await t.drag(find.byType(ListView).first, const Offset(0, -700));
+    await t.pumpAndSettle();
+    await tap(t, '2026年12月25日');
+    await t.enterText(find.byType(TextField), '61.6');
+    await tap(t, '保存体重');
+    expect(j.data.weights, {
+      '2026-12-25': 61.6,
+      '2026-12-26': 61.8,
+      '2026-12-27': 62,
+    });
+  });
+  testWidgets('填写期间跨过凌晨四点，保存前确认新日期', (t) async {
+    var clock = DateTime(2026, 12, 27, 3, 59);
+    final j = await setup(t, now: () => clock);
+    await tap(t, '身体');
+    await tap(t, '记录体重');
+    await t.enterText(find.byType(TextField), '62');
+    clock = DateTime(2026, 12, 27, 4);
+    await tap(t, '保存体重');
+    expect(j.data.weights, isEmpty);
+    await tap(t, '记入12月27日');
+    expect(j.data.weights, {'2026-12-27': 62});
+  });
   testWidgets('首页快速打卡、撤销、补记、翻月和设置节奏', (t) async {
     final j = await setup(t);
     await tap(t, '训练打卡');

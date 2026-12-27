@@ -5,6 +5,13 @@ typedef Json = Map<String, dynamic>;
 final firstDay = DateTime(2026);
 DateTime dayOf(DateTime d, [int offset = 0]) =>
     DateTime(d.year, d.month, d.day + offset);
+const weighInHour = 4;
+DateTime weightDay(DateTime local) {
+  // Use calendar arithmetic so daylight saving changes don't shift the cutoff.
+  final date = dayOf(local, local.hour < weighInHour ? -1 : 0);
+  return date.isBefore(firstDay) ? firstDay : date;
+}
+
 DateTime monthOf(DateTime d, [int offset = 0]) =>
     DateTime(d.year, d.month + offset);
 String keyOf(DateTime d) => d.toIso8601String().substring(0, 10);

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -9,9 +8,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-const _releases = 'https://github.com/24371381/qiangqiang/releases';
-final latestPage = Uri.parse('$_releases/latest');
-final _manifest = Uri.parse('$_releases/latest/download/latest.json');
+import 'update_transport.dart';
+
+final latestPage = Uri.parse('$releasesUrl/latest');
 const _maxSize = 512 * 1024 * 1024;
 
 List<int> _parts(String version) {
@@ -57,12 +56,21 @@ class Patch {
 }
 
 class Release {
-  Release._(this.version, this.code, this.notes, this.apk, this.patches);
+  Release._(
+    this.version,
+    this.code,
+    this.notes,
+    this.apk,
+    this.patches, [
+    this._index,
+  ]);
+  final ReleaseIndex? _index;
+  Uri? _apiUri(Asset asset) => _index?.asset(asset.uri.pathSegments.last);
   final String version, notes;
   final int code;
   final Asset apk;
   final Map<String, Patch> patches;
-  Uri get page => Uri.parse('$_releases/tag/v$version');
+  Uri get page => Uri.parse('$releasesUrl/tag/v$version');
   bool newerThan(String installed, int installedCode) {
     if (code <= installedCode) return false;
     final a = _parts(version), b = _parts(installed);
@@ -100,7 +108,7 @@ class Release {
     final int code = data['versionCode'];
     if (code < 1) throw const FormatException('Bad version code');
     // Construct every URL locally. A manifest cannot point to another origin.
-    final root = '$_releases/download/v$v/qiangqiang-';
+    final root = '$releasesUrl/download/v$v/qiangqiang-';
     final apk = Asset(Uri.parse('$root$v.apk'), data['apk']);
     final patches = <String, Patch>{};
     for (final p in data['patches'] as List) {
@@ -115,77 +123,75 @@ class Release {
   }
 }
 
-final _dio = Dio(
-  BaseOptions(
-    connectTimeout: const Duration(seconds: 8),
-    receiveTimeout: const Duration(seconds: 15),
-    headers: {'User-Agent': 'Qiangqiang-Android'},
-    responseType: ResponseType.stream,
-    followRedirects: false,
-  ),
-);
-
-Future<ResponseBody> _stream(Uri url, CancelToken token) async {
-  var uri = url;
-  for (var i = 0; i < 5; i++) {
-    final response = await _dio.getUri<ResponseBody>(
-      uri,
-      cancelToken: token,
-      options: Options(
-        validateStatus: (s) =>
-            s == 200 || const [301, 302, 303, 307, 308].contains(s),
-      ),
-    );
-    if (response.statusCode == 200) return response.data!;
-    await response.data!.stream.listen(null).cancel();
-    final location = response.headers.value('location');
-    if (location == null) break;
-    uri = uri.resolve(location);
-    if (uri.scheme != 'https' ||
-        uri.port != 443 ||
-        uri.userInfo.isNotEmpty ||
-        !const {
-          'github.com',
-          'release-assets.githubusercontent.com',
-          'objects.githubusercontent.com',
-        }.contains(uri.host)) {
-      throw const FormatException('Unexpected redirect');
-    }
-  }
-  throw const HttpException('Excess redirects');
-}
-
-Future<Release> latestRelease() async {
-  final token = CancelToken();
-  Future<Release> read() async {
-    final response = await _stream(_manifest, token);
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
-      if (bytes.length + chunk.length > 128 * 1024) {
-        throw const FormatException('Oversized metadata');
+Future<Release> latestRelease({Download request = githubStream}) async {
+  Future<Release> read(bool api) async {
+    final token = CancelToken();
+    Future<Release> fetch() async {
+      if (!api) {
+        return Release.signed(
+          await readMetadata(request, directManifest, token),
+        );
       }
-      bytes.add(chunk);
+      final index = await ReleaseIndex.latest(request, token);
+      final r = await Release.signed(index.envelope);
+      if (index.tag != 'v${r.version}') {
+        throw const FormatException('Release tag mismatch');
+      }
+      return Release._(r.version, r.code, r.notes, r.apk, r.patches, index);
     }
-    return Release.signed(utf8.decode(bytes.takeBytes()));
+
+    try {
+      return await fetch().timeout(Duration(seconds: api ? 11 : 8));
+    } finally {
+      token.cancel();
+    }
   }
 
   try {
-    return await read().timeout(const Duration(seconds: 15));
-  } finally {
-    token.cancel();
+    return await read(true);
+  } catch (first) {
+    try {
+      return await read(false);
+    } catch (second) {
+      // Don't mask a rejected manifest with an unrelated network error.
+      if (first is FormatException) throw first;
+      if (second is FormatException) rethrow;
+      throw first;
+    }
   }
+}
+
+String _checkError(Object error) {
+  if (error is FormatException || error is TypeError) {
+    return '更新信息未通过校验，请稍后重试';
+  }
+  if (error is DioException) {
+    if (error.response?.statusCode == 429 ||
+        error.response?.statusCode == 403) {
+      return '更新服务暂时限制访问，请稍后重试';
+    }
+    if (error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout) {
+      return '连接更新服务超时，请稍后重试';
+    }
+    if (error.error is HandshakeException ||
+        error.type == DioExceptionType.badCertificate) {
+      return '无法建立安全连接，请检查网络和系统时间';
+    }
+  }
+  if (error is TimeoutException) return '连接更新服务超时，请稍后重试';
+  if (error is PlatformException) return '无法读取应用信息，请重启后重试';
+  return '暂时无法连接更新服务，请检查网络后重试';
 }
 
 enum UpdateResult { idle, checking, current, available, failed }
 
 enum Transfer { idle, patch, merge, full, verify, ready, failed }
 
-typedef Download = Future<ResponseBody> Function(Uri, CancelToken);
-
 class UpdateController extends ChangeNotifier {
   UpdateController({
     this.fetch = latestRelease,
-    this.download = _stream,
+    this.download = githubStream,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
   static const channel = MethodChannel('qiangqiang/updates');
@@ -200,6 +206,7 @@ class UpdateController extends ChangeNotifier {
   File get _ready => File('$_dir/ready/update.apk');
   Release? available;
   UpdateResult result = UpdateResult.idle;
+  String failure = '无法读取应用版本，请重启后重试';
   Transfer transfer = Transfer.idle;
   bool fallback = false;
   double progress = 0;
@@ -285,7 +292,8 @@ class UpdateController extends ChangeNotifier {
       if (!newer && await _ready.exists()) await _ready.delete();
       if (!manual && shouldPrompt && wifiOnly) unawaited(prepare(auto: true));
       return manual || shouldPrompt ? available : null;
-    } catch (_) {
+    } catch (e) {
+      failure = _checkError(e);
       result = UpdateResult.failed;
       return null;
     } finally {
@@ -315,9 +323,32 @@ class UpdateController extends ChangeNotifier {
     CancelToken token,
     bool auto,
   ) async {
+    final api = available!._apiUri(asset);
+    if (api != null) {
+      try {
+        await _saveFrom(api, asset, dest, token, auto);
+        return;
+      } on FileSystemException {
+        rethrow;
+      } catch (_) {
+        if (token.isCancelled) rethrow;
+        // Truncate partial bytes before retrying the same signed asset.
+        _phase(transfer);
+      }
+    }
+    await _saveFrom(asset.uri, asset, dest, token, auto);
+  }
+
+  Future<void> _saveFrom(
+    Uri uri,
+    Asset asset,
+    File dest,
+    CancelToken token,
+    bool auto,
+  ) async {
     if (token.isCancelled) throw const HttpException('Cancelled');
     if (auto) await _checkWifi(token);
-    final response = await download(asset.uri, token);
+    final response = await download(uri, token);
     final file = await dest.open(mode: FileMode.write);
     final clock = Stopwatch()..start();
     var received = 0;

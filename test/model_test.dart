@@ -8,6 +8,19 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 void main() {
   sqfliteFfiInit();
   final today = DateTime(2027, 1, 2);
+  test('体重按本地凌晨四点分日，覆盖月末、闰日、年末和记录下限', () {
+    for (final (time, expected) in [
+      (DateTime(2026, 12, 27, 0, 1), '2026-12-26'),
+      (DateTime(2026, 12, 27, 3, 59, 59, 999), '2026-12-26'),
+      (DateTime(2026, 12, 27, 4), '2026-12-27'),
+      (DateTime(2026, 12, 27, 23, 59), '2026-12-27'),
+      (DateTime(2027, 1, 1, 1), '2026-12-31'),
+      (DateTime(2028, 3, 1, 3), '2028-02-29'),
+      (DateTime(2026, 1, 1, 1), '2026-01-01'),
+    ]) {
+      expect(keyOf(weightDay(time)), expected);
+    }
+  });
   LogData sample(List<int> offsets, {int cycle = 3}) => LogData(
     profile: Profile(cycle: cycle),
     days: {for (final n in offsets) keyOf(dayOf(today, n)): const Session()},

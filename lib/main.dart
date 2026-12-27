@@ -83,7 +83,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int index = 0;
-  late DateTime today;
+  late DateTime today, weighDay;
   Timer? timer;
   Release? pendingUpdate;
   static const tabs = [
@@ -96,7 +96,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    today = dayOf(widget.now());
+    final now = widget.now();
+    today = dayOf(now);
+    weighDay = weightDay(now);
     _resetDay();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
   }
@@ -124,12 +126,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   void _resetDay() {
     final now = widget.now();
-    if (today != dayOf(now)) setState(() => today = dayOf(now));
+    final calendar = dayOf(now), measurement = weightDay(now);
+    if (today != calendar || weighDay != measurement) {
+      setState(() {
+        today = calendar;
+        weighDay = measurement;
+      });
+    }
+    final next = now.hour < weighInHour
+        ? DateTime(now.year, now.month, now.day, weighInHour)
+        : dayOf(now, 1);
     timer?.cancel();
-    timer = Timer(
-      dayOf(now, 1).difference(now) + const Duration(seconds: 1),
-      _resetDay,
-    );
+    timer = Timer(next.difference(now), _resetDay);
   }
 
   @override
@@ -217,7 +225,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           CalendarPage(journal, today),
                           TrainingPage(journal, today),
                           LibraryPage(journal),
-                          WeightPage(journal, today),
+                          WeightPage(journal, today, weighDay, widget.now),
                         ],
                       ),
                     ),

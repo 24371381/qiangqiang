@@ -169,7 +169,7 @@ class UpdatePanel extends StatelessWidget {
     } else if (c.result == UpdateResult.current) {
       toast(context, '已是最新版本');
     } else if (c.result == UpdateResult.failed) {
-      toast(context, '暂时无法获取可信的更新信息，请稍后重试');
+      toast(context, c.failure);
     }
   }
 
@@ -182,7 +182,7 @@ class UpdatePanel extends StatelessWidget {
         UpdateResult.checking => '正在检查…',
         UpdateResult.current => '已是最新版本',
         UpdateResult.available => '发现新版本 v${c.available!.version}',
-        UpdateResult.failed => '检查失败，可稍后重试或查看发布页',
+        UpdateResult.failed => c.failure,
       };
       return Panel(
         child: Column(

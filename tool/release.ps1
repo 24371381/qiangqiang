@@ -89,7 +89,14 @@ try {
     if (!$rsa.VerifyData($bytes,$signature,$algorithm,$padding)) {throw 'Manifest verification failed'}
     $rsa.Dispose()
     $cert.Dispose()
-    [ordered]@{payload=[Convert]::ToBase64String($bytes);signature=[Convert]::ToBase64String($signature)} | ConvertTo-Json | Set-Content -LiteralPath dist/latest.json -Encoding utf8NoBOM
+    $envelope = [ordered]@{payload=[Convert]::ToBase64String($bytes);signature=[Convert]::ToBase64String($signature)}
+    $envelope | ConvertTo-Json | Set-Content -LiteralPath dist/latest.json -Encoding utf8NoBOM
+    # Allow a single public API request to verify the version even when
+    # github.com or the release asset host is unreachable. Keep latest.json
+    # for existing clients and fall back to it for unusually long notes.
+    $releaseBody = "$notes`n`n<!-- qiangqiang-update-v1 $($envelope | ConvertTo-Json -Compress) -->"
+    if ($releaseBody.Length -gt 100000) { $releaseBody = $notes }
+    [IO.File]::WriteAllText((Join-Path $root 'build/release-body.md'), $releaseBody)
     $files += 'dist/latest.json'
     $files | ForEach-Object { "$(Get-Digest $_)  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath dist/SHA256.txt -Encoding ascii
     $files += 'dist/SHA256.txt'
@@ -115,7 +122,7 @@ try {
     }
     git push --atomic origin main "refs/tags/$tag"
     if (!$draft) {
-        $body = @{tag_name=$tag;name="强强 $tag";body=$notes;draft=$true;prerelease=$false} | ConvertTo-Json
+        $body = @{tag_name=$tag;name="强强 $tag";body=$releaseBody;draft=$true;prerelease=$false} | ConvertTo-Json
         $draft = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
     }
     $upload = "https://uploads.github.com/repos/$repository/releases/$($draft.id)/assets"
@@ -134,7 +141,7 @@ try {
         if ($asset.state -ne 'uploaded' -or $asset.digest -ne "sha256:$(Get-Digest $path)") { throw "Remote asset mismatch: $name" }
         Write-Output "Verified $name"
     }
-    $body = @{draft=$false;prerelease=$false;make_latest='true';body=$notes} | ConvertTo-Json
+    $body = @{draft=$false;prerelease=$false;make_latest='true';body=$releaseBody} | ConvertTo-Json
     $published = Invoke-RestMethod -Method Patch -Uri "$api/releases/$($draft.id)" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $body
     Write-Output $published.html_url
 } finally {

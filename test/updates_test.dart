@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qiangqiang/journal.dart';
 import 'package:qiangqiang/main.dart';
 import 'package:qiangqiang/update_ui.dart';
+import 'package:qiangqiang/update_transport.dart';
 import 'package:qiangqiang/updates.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -35,6 +36,37 @@ Map<String, dynamic> data(String v) => {
   ],
 };
 Release release(String v) => Release.parse(jsonEncode(data(v)));
+
+String signedManifest() => jsonEncode({
+  'payload': base64Encode(utf8.encode(jsonEncode(data('1.2.0')))),
+  'signature': 'AQ==',
+});
+
+ResponseBody apiIndex({bool inline = true, String tag = 'v1.2.0'}) =>
+    ResponseBody.fromString(
+      jsonEncode({
+        'tag_name': tag,
+        'draft': false,
+        'prerelease': false,
+        'body': inline
+            ? '说明\n\n<!-- qiangqiang-update-v1 ${signedManifest()} -->'
+            : '说明',
+        'assets': [
+          for (final (i, name) in [
+            'latest.json',
+            'qiangqiang-1.1.0-to-1.2.0.bsdiff',
+            'qiangqiang-1.2.0.apk',
+          ].indexed)
+            {
+              'id': 100 + i,
+              'name': name,
+              'state': 'uploaded',
+              'url': 'https://invalid.example/asset',
+            },
+        ],
+      }),
+      200,
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -127,6 +159,136 @@ void main() {
       expect(() => Release.parse(jsonEncode(invalid)), throwsFormatException);
     }
   });
+  test('API 内嵌签名清单只需一次请求，主站不可达仍能下载并合并补丁', () async {
+    Future<ResponseBody> request(Uri uri, CancelToken token) async {
+      expect(uri.host, 'api.github.com');
+      files.add(uri.path);
+      if (uri.path.endsWith('/latest')) return apiIndex();
+      return ResponseBody.fromBytes(patch, 200);
+    }
+
+    final c = UpdateController(
+      fetch: () => latestRelease(request: request),
+      download: request,
+    );
+    await c.check();
+    expect(files, ['/repos/24371381/qiangqiang/releases/latest']);
+    expect(c.available!.version, '1.2.0');
+    await c.prepare();
+    expect(c.ready, isTrue);
+    expect(files.last, '/repos/24371381/qiangqiang/releases/assets/101');
+    expect(files.length, 2);
+  });
+  test('兼容只有附件的旧版，API 动态获取清单和完整包的 ID', () async {
+    Future<ResponseBody> request(Uri uri, CancelToken token) async {
+      expect(uri.host, 'api.github.com');
+      files.add(uri.pathSegments.last);
+      return switch (files.last) {
+        'latest' => apiIndex(inline: false),
+        '100' => ResponseBody.fromString(signedManifest(), 200),
+        '102' => ResponseBody.fromBytes(apk, 200),
+        _ => throw StateError('Unexpected asset'),
+      };
+    }
+
+    await File('${dir.path}/old.apk').writeAsBytes([0]);
+    final c = UpdateController(
+      fetch: () => latestRelease(request: request),
+      download: request,
+    );
+    await c.check();
+    await c.prepare();
+    expect(c.ready, isTrue);
+    expect(files, ['latest', '100', '102']);
+  });
+  test('API 不通时使用原 Releases 地址，仍需签名', () async {
+    Future<ResponseBody> request(Uri uri, CancelToken token) async {
+      files.add(uri.host);
+      if (uri.host == 'api.github.com') throw TimeoutException('timeout');
+      expect(uri, directManifest);
+      return ResponseBody.fromString(signedManifest(), 200);
+    }
+
+    expect((await latestRelease(request: request)).version, '1.2.0');
+    expect(files, ['api.github.com', 'github.com']);
+    signature = false;
+    await expectLater(latestRelease(request: request), throwsFormatException);
+  });
+  test('拒绝不匹配的版本标签、超大清单、异常来源和无效签名', () async {
+    for (final url in [
+      'http://github.com/',
+      'https://user@github.com/',
+      'https://github.com:444/',
+      'https://github.com.invalid/',
+    ]) {
+      expect(allowedUpdateUri(Uri.parse(url)), isFalse);
+    }
+    expect(
+      allowedUpdateUri(
+        Uri.parse('https://release-assets.githubusercontent.com/file'),
+      ),
+      isTrue,
+    );
+    await expectLater(
+      latestRelease(
+        request: (uri, _) async {
+          if (uri.host == 'api.github.com') return apiIndex(tag: 'v1.3.0');
+          throw const SocketException('offline');
+        },
+      ),
+      throwsFormatException,
+    );
+    await expectLater(
+      latestRelease(
+        request: (uri, _) async =>
+            ResponseBody.fromBytes(List.filled(400 * 1024, 32), 200),
+      ),
+      throwsFormatException,
+    );
+    signature = false;
+    final c = UpdateController(
+      fetch: () => latestRelease(
+        request: (uri, _) async => uri.host == 'api.github.com'
+            ? apiIndex()
+            : ResponseBody.fromString(signedManifest(), 200),
+      ),
+    );
+    await c.check();
+    expect(c.result, UpdateResult.failed);
+    expect(c.failure, contains('校验'));
+    expect(c.available, isNull);
+  });
+  test('API 下载内容摘要不对时先用原地址重试该补丁', () async {
+    final c = UpdateController(
+      fetch: () => latestRelease(request: (uri, _) async => apiIndex()),
+      download: (uri, _) async {
+        files.add(uri.host);
+        return ResponseBody.fromBytes(
+          uri.host == 'api.github.com' ? [0, 0] : patch,
+          200,
+        );
+      },
+    );
+    await c.check();
+    await c.prepare();
+    expect(files, ['api.github.com', 'github.com']);
+    expect(c.fallback, isFalse);
+    expect(c.ready, isTrue);
+  });
+  test('取消 API 下载时停止备用下载，不触发完整包', () async {
+    final c = UpdateController(
+      fetch: () => latestRelease(request: (uri, _) async => apiIndex()),
+      download: (uri, token) async {
+        files.add(uri.host);
+        token.cancel();
+        throw const HttpException('cancelled');
+      },
+    );
+    await c.check();
+    await c.prepare();
+    expect(files, ['api.github.com']);
+    expect(c.transfer, Transfer.idle);
+  });
   test('每日一次，重新打开或跳过均不重复提醒，手动检查可绕过开关', () async {
     final c = controller();
     await c.skip((await c.check())!);
@@ -150,6 +312,7 @@ void main() {
     );
     await Future.wait([c.check(), c.check()]);
     expect(c.result, UpdateResult.failed);
+    expect(c.failure, contains('超时'));
     expect(requests, 1);
     await c.check();
     expect(requests, 1);

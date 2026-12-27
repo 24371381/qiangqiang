@@ -8,19 +8,24 @@ import 'settings.dart';
 import 'ui.dart';
 
 class WeightPage extends StatefulWidget {
-  const WeightPage(this.journal, this.today, {super.key});
+  const WeightPage(
+    this.journal,
+    this.today,
+    this.weighDay,
+    this.now, {
+    super.key,
+  });
   final Journal journal;
-  final DateTime today;
+  final DateTime today, weighDay;
+  final DateTime Function() now;
   @override
   State<WeightPage> createState() => _WeightPageState();
 }
 
 class _WeightPageState extends State<WeightPage> {
   int period = 0;
-  Future<void> add([DateTime? date]) => showPanel<void>(
-    context,
-    _WeightEditor(widget.journal, widget.today, date),
-  );
+  Future<void> add([DateTime? date]) =>
+      showPanel<void>(context, _WeightEditor(widget.journal, widget.now, date));
   @override
   Widget build(BuildContext context) {
     final data = widget.journal.data, p = data.profile;
@@ -31,7 +36,7 @@ class _WeightPageState extends State<WeightPage> {
         .where(
           (k) =>
               period == 0 ||
-              k.compareTo(keyOf(dayOf(widget.today, 1 - period))) >= 0,
+              k.compareTo(keyOf(dayOf(widget.weighDay, 1 - period))) >= 0,
         )
         .map((k) => (DateTime.parse(k), data.weights[k]!))
         .toList();
@@ -246,16 +251,17 @@ class _WeightPageState extends State<WeightPage> {
 }
 
 class _WeightEditor extends StatefulWidget {
-  const _WeightEditor(this.journal, this.today, this.initial);
+  const _WeightEditor(this.journal, this.now, this.initial);
   final Journal journal;
-  final DateTime today;
+  final DateTime Function() now;
   final DateTime? initial;
   @override
   State<_WeightEditor> createState() => _WeightEditorState();
 }
 
 class _WeightEditorState extends State<_WeightEditor> {
-  late DateTime date = widget.initial ?? widget.today;
+  late DateTime date = widget.initial ?? weightDay(widget.now());
+  late bool explicitDate = widget.initial != null;
   double? get existing => widget.journal.data.weights[keyOf(date)];
   final input = TextEditingController();
   String? error;
@@ -277,7 +283,22 @@ class _WeightEditorState extends State<_WeightEditor> {
   }
 
   Future<void> save(double? kg) async {
-    if (await persist(context, () => widget.journal.saveWeight(date, kg)) &&
+    final actual = weightDay(widget.now());
+    var target = date;
+    if (kg != null && !explicitDate && actual != date) {
+      final replace = widget.journal.data.weights.containsKey(keyOf(actual));
+      if (!await confirm(
+            context,
+            '体重记录日期已切换',
+            '现在应记入${longDate(actual)}。${replace ? '该日已有记录，保存会覆盖原值。' : ''}可取消后点日期自行选择。',
+            '记入${shortDate(actual)}',
+          ) ||
+          !mounted) {
+        return;
+      }
+      target = actual;
+    }
+    if (await persist(context, () => widget.journal.saveWeight(target, kg)) &&
         mounted) {
       Navigator.pop(context);
     }
@@ -293,14 +314,17 @@ class _WeightEditorState extends State<_WeightEditor> {
           trailing: const Icon(Icons.expand_more_rounded),
           onTap: () async {
             FocusScope.of(context).unfocus();
+            final current = weightDay(widget.now());
             final selected = await showDatePicker(
               context: context,
               initialDate: date,
               firstDate: firstDay,
-              lastDate: widget.today,
-              currentDate: widget.today,
+              lastDate: date.isAfter(current) ? date : current,
+              currentDate: current,
             );
-            if (selected != null && selected != date && mounted) {
+            if (selected != null && mounted) {
+              explicitDate = true;
+              if (selected == date) return;
               setState(() {
                 date = selected;
                 prefill();
@@ -321,7 +345,9 @@ class _WeightEditorState extends State<_WeightEditor> {
         ),
         gap(10),
         Text(
-          existing == null ? '每天保存一条测量结果。' : '保存会更新这一天的测量结果。',
+          existing == null
+              ? '每天凌晨 4 点切换日期，之前的测量默认记入前一天。'
+              : '保存会更新${shortDate(date)}的测量结果。每天凌晨 4 点切换日期。',
           style: type(13, color: muted),
         ),
         gap(20),
