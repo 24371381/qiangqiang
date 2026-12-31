@@ -75,7 +75,7 @@ class _SettingsState extends State<Settings> {
         if (await confirm(
               context,
               '恢复备份？',
-              '包含 ${data.days.length} 天训练、${data.plans.length} 份计划、${data.exercises.length} 个动作、${data.presets.length} 个常用重量和 ${data.weights.length} 条体重记录。将覆盖本机全部记录和个人设置，此操作无法撤销。',
+              '包含 ${data.days.length} 天训练、${data.plans.length} 份计划、${data.exercises.length} 个动作、${data.presets.length} 个常用重量和 ${data.weights.length} 条体重记录。将覆盖这些记录和个人设置，不影响本机照片。此操作无法撤销。',
               '确认覆盖',
             ) &&
             mounted) {
@@ -183,7 +183,7 @@ class _SettingsState extends State<Settings> {
                 child: Column(
                   children: [
                     Text(
-                      '记录只保存在这台手机上。换机或卸载前请导出已保存的数据。备份是明文文件，请妥善保管。',
+                      '记录只保存在这台手机上。换机或卸载前请导出备份并另存原图。明文 JSON 备份不含体形照片，恢复时也不会覆盖照片。',
                       style: type(14, color: muted, height: 1.6),
                     ),
                     gap(10),

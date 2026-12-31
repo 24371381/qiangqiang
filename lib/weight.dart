@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'journal.dart';
 import 'model.dart';
+import 'photo_album.dart';
+import 'photos.dart';
 import 'settings.dart';
 import 'ui.dart';
 
@@ -24,6 +26,14 @@ class WeightPage extends StatefulWidget {
 
 class _WeightPageState extends State<WeightPage> {
   int period = 0;
+  final album = PhotoAlbum()..load();
+
+  @override
+  void dispose() {
+    album.dispose();
+    super.dispose();
+  }
+
   Future<void> add([DateTime? date]) =>
       showPanel<void>(context, _WeightEditor(widget.journal, widget.now, date));
   @override
@@ -112,6 +122,8 @@ class _WeightPageState extends State<WeightPage> {
               ),
             ),
             gap(14),
+            PhotoPanel(album, widget.now),
+            gap(14),
             Panel(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,31 +168,7 @@ class _WeightPageState extends State<WeightPage> {
                       style: type(13, color: muted),
                     ),
                     gap(14),
-                    SizedBox(
-                      height: 136,
-                      width: double.infinity,
-                      child: CustomPaint(painter: _Trend(points)),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 46),
-                      child: Row(
-                        mainAxisAlignment: points.length == 1
-                            ? MainAxisAlignment.center
-                            : MainAxisAlignment.spaceBetween,
-                        children: [
-                          for (final d in [
-                            points.first.$1,
-                            if (points.length > 1) points.last.$1,
-                          ])
-                            Text(
-                              points.first.$1.year == points.last.$1.year
-                                  ? shortDate(d)
-                                  : keyOf(d),
-                              style: type(11, color: muted),
-                            ),
-                        ],
-                      ),
-                    ),
+                    _TrendChart(points, data.weights, key: ValueKey(period)),
                   ],
                 ],
               ),
@@ -377,17 +365,174 @@ class _WeightEditorState extends State<_WeightEditor> {
       ]);
 }
 
-class _Trend extends CustomPainter {
-  const _Trend(this.points);
+class _TrendChart extends StatefulWidget {
+  const _TrendChart(this.points, this.weights, {super.key});
   final List<(DateTime, double)> points;
+  final Map<String, double> weights;
+
   @override
-  void paint(Canvas canvas, Size size) {
+  State<_TrendChart> createState() => _TrendChartState();
+}
+
+class _TrendChartState extends State<_TrendChart> {
+  DateTime? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = widget.points;
+    final index = points.indexWhere((p) => p.$1 == selected);
+    void select(int i) {
+      setState(() => selected = points[i].$1);
+      if (index >= 0) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            duration: const Duration(milliseconds: 180),
+          );
+        }
+      });
+    }
+
+    Widget detail() {
+      final (date, kg) = points[index];
+      final previous = widget.weights[keyOf(dayOf(date, -1))];
+      final delta = previous == null ? null : kg - previous;
+      return Material(
+        color: mint,
+        borderRadius: BorderRadius.circular(16),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: '上一条测量',
+              onPressed: index > 0 ? () => select(index - 1) : null,
+              icon: const Icon(Icons.chevron_left),
+            ),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Column(
+                    children: [
+                      Text(longDate(date), style: type(13, color: muted)),
+                      Text('${decimal(kg)} kg', style: bold(19, pine)),
+                      Text(
+                        delta == null
+                            ? '前一天无记录'
+                            : delta == 0
+                            ? '与前一天持平'
+                            : '较前一天 ${delta > 0 ? '+' : ''}${decimal(delta)} kg',
+                        style: type(13, color: pine),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: '下一条测量',
+              onPressed: index < points.length - 1
+                  ? () => select(index + 1)
+                  : null,
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final size = Size(constraints.maxWidth, 136);
+            final plot = _Trend(points, size, index);
+            void pick(Offset tap) {
+              var best = double.infinity;
+              var nearest = 0;
+              for (final (i, point) in plot.coords.indexed) {
+                final distance = (point - tap).distanceSquared;
+                if (distance < best) {
+                  best = distance;
+                  nearest = i;
+                }
+              }
+              if (nearest != index) select(nearest);
+            }
+
+            return GestureDetector(
+              key: const ValueKey('weight-trend'),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (e) => pick(e.localPosition),
+              onHorizontalDragUpdate: (e) => pick(e.localPosition),
+              child: CustomPaint(size: size, painter: plot),
+            );
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 46),
+          child: Row(
+            mainAxisAlignment: points.length == 1
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.spaceBetween,
+            children: [
+              for (final d in [
+                points.first.$1,
+                if (points.length > 1) points.last.$1,
+              ])
+                Text(
+                  points.first.$1.year == points.last.$1.year
+                      ? shortDate(d)
+                      : keyOf(d),
+                  style: type(11, color: muted),
+                ),
+            ],
+          ),
+        ),
+        gap(10),
+        if (index >= 0)
+          detail()
+        else
+          Text(
+            '轻点曲线上的圆点查看当日记录',
+            style: type(12, color: muted),
+            textAlign: TextAlign.center,
+          ),
+      ],
+    );
+  }
+}
+
+class _Trend extends CustomPainter {
+  static const left = 48.0;
+  late final double top, bottom, width, height;
+  late final List<Offset> coords;
+  final int selected;
+
+  _Trend(List<(DateTime, double)> points, Size size, this.selected) {
     final values = points.map((p) => p.$2);
     final hi = values.reduce(math.max), lo = values.reduce(math.min);
     final padding = math.max((hi - lo) * .18, .5);
-    final top = hi + padding, bottom = math.max(0.0, lo - padding);
-    const left = 48.0;
-    final width = size.width - left - 6, height = size.height - 20;
+    top = hi + padding;
+    bottom = math.max(0.0, lo - padding);
+    width = size.width - left - 6;
+    height = size.height - 20;
+    final day0 = dayNumber(points.first.$1);
+    final days = dayNumber(points.last.$1) - day0;
+    coords = [
+      for (final (date, kg) in points)
+        Offset(
+          left + (days == 0 ? 0.5 : (dayNumber(date) - day0) / days) * width,
+          10 + (top - kg) / (top - bottom) * height,
+        ),
+    ];
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
     final paint = Paint()..color = line;
     for (var i = 0; i <= 2; i++) {
       final y = 10 + height * i / 2;
@@ -401,15 +546,6 @@ class _Trend extends CustomPainter {
       )..layout();
       label.paint(canvas, Offset(0, y - label.height / 2));
     }
-    final day0 = dayNumber(points.first.$1);
-    final days = dayNumber(points.last.$1) - day0;
-    final coords = [
-      for (final (date, kg) in points)
-        Offset(
-          left + (days == 0 ? 0.5 : (dayNumber(date) - day0) / days) * width,
-          10 + (top - kg) / (top - bottom) * height,
-        ),
-    ];
     if (coords.length > 1) {
       final curve = Path()..addPolygon(coords, false);
       final area = Path.from(curve)
@@ -434,12 +570,19 @@ class _Trend extends CustomPainter {
           ..strokeJoin = StrokeJoin.round,
       );
     }
-    for (final point in coords.length > 32 ? [coords.last] : coords) {
-      canvas.drawCircle(point, 4, paint..color = pine);
-      canvas.drawCircle(point, 1.9, paint..color = white);
+    final radius = coords.length > 32 ? 2.6 : 4.0;
+    for (final point in coords) {
+      canvas.drawCircle(point, radius, paint..color = pine);
+      canvas.drawCircle(point, radius * .48, paint..color = white);
+    }
+    if (selected >= 0) {
+      final point = coords[selected];
+      canvas.drawCircle(point, 10, paint..color = const Color(0x33115744));
+      canvas.drawCircle(point, 6, paint..color = pine);
+      canvas.drawCircle(point, 3.5, paint..color = lime);
     }
   }
 
   @override
-  bool shouldRepaint(_Trend old) => old.points != points;
+  bool shouldRepaint(_Trend old) => true;
 }

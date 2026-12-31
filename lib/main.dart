@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'calendar.dart';
@@ -31,9 +32,12 @@ class QiangApp extends StatelessWidget {
     locale: const Locale('zh', 'CN'),
     supportedLocales: const [Locale('zh', 'CN')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    home: journal == null
-        ? const _Startup()
-        : Home(journal!, now ?? DateTime.now),
+    home: AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: journal == null
+          ? const _Startup()
+          : Home(journal!, now ?? DateTime.now),
+    ),
   );
 }
 

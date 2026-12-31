@@ -90,6 +90,60 @@ void main() {
       );
     });
   }
+  testWidgets('趋势可点选，按相邻自然日比较且不跨缺测日期', (t) async {
+    await setup(
+      t,
+      width: 320,
+      height: 660,
+      mock: LogData(
+        weights: {
+          '2026-12-14': 60,
+          '2026-12-16': 61.1,
+          '2026-12-17': 61.1,
+          '2026-12-18': 61.25,
+          '2026-12-19': 61,
+        },
+      ),
+    );
+    await tap(t, '身体');
+    final chart = find.byKey(const ValueKey('weight-trend'));
+    await t.ensureVisible(chart);
+    await t.pumpAndSettle();
+    final rect = t.getRect(chart);
+    await t.tapAt(rect.topRight + const Offset(-6, 49));
+    await t.pumpAndSettle();
+    // The latest measurement card and the selected point show the same day.
+    expect(find.text('2026年12月19日'), findsNWidgets(2));
+    expect(find.text('较前一天 -0.25 kg'), findsOneWidget);
+    for (final label in ['较前一天 +0.15 kg', '与前一天持平', '前一天无记录']) {
+      await t.tap(find.byTooltip('上一条测量'));
+      await t.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+    }
+    await tap(t, '全部记录');
+    await tap(t, '近 30 天');
+    expect(find.text('前一天无记录'), findsNothing);
+  });
+  testWidgets('密集趋势仍可选中区间第一天，并读取区间外的前一天', (t) async {
+    await setup(
+      t,
+      mock: LogData(
+        weights: {
+          for (int n = 0; n <= 45; n++) keyOf(dayOf(today, -n)): 60 + n * .1,
+        },
+      ),
+    );
+    await tap(t, '身体');
+    final chart = find.byKey(const ValueKey('weight-trend'));
+    await t.tapAt(t.getTopLeft(chart) + const Offset(48, 25));
+    await t.pumpAndSettle();
+    expect(find.text('前一天无记录'), findsOneWidget);
+    await tap(t, '全部记录');
+    await tap(t, '近 30 天');
+    await t.tapAt(t.getTopLeft(chart) + const Offset(48, 25));
+    await t.pumpAndSettle();
+    expect(find.text('较前一天 -0.1 kg'), findsOneWidget);
+  });
   testWidgets('零点后体重默认归前一天，保留旧数据，训练仍按自然日打卡', (t) async {
     var clock = DateTime(2026, 12, 27, 0, 1);
     final j = await setup(

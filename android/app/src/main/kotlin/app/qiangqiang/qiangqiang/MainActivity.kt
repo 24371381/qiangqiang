@@ -17,12 +17,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val photos = BodyPhotos(this, worker)
     private var pending: MethodChannel.Result? = null
     private var output: String? = null
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         Updates(this, worker).register(engine)
+        photos.register(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "qiangqiang/backup")
             .setMethodCallHandler { call, result ->
                 if (pending != null) {
@@ -62,6 +64,7 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Document picker callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (photos.onResult(requestCode, resultCode, data)) return
         if (requestCode != PICK_READ && requestCode != PICK_WRITE) {
             super.onActivityResult(requestCode, resultCode, data)
             return
